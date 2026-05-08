@@ -46,11 +46,15 @@ export default function PendingUsersScreen() {
               headers: { "Content-Type": "application/json", ...authHeader },
               body: JSON.stringify({ action }),
             });
+            const body = await res.json().catch(() => ({}));
             if (res.ok) {
               qc.invalidateQueries({ queryKey: ["pendingUsers"] });
               Alert.alert(action === "approve" ? "✓ Aprobado" : "Rechazado", action === "approve" ? `${pendingUser.name} ya puede iniciar sesión.` : `Se rechazó la solicitud de ${pendingUser.name}.`);
             } else {
-              Alert.alert("Error", "No se pudo procesar la solicitud");
+              const msg =
+                (body as { error?: string }).error ??
+                `HTTP ${res.status}. ¿Sesión de admin válida? Cierra sesión y vuelve a entrar.`;
+              Alert.alert("Error", msg);
             }
           },
         },

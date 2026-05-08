@@ -14,6 +14,7 @@ export interface AuthUser {
   email: string;
   name: string;
   role: "admin" | "client" | "musician";
+  approvalStatus?: string | null;
   clientId?: number | null;
   musicianId?: number | null;
 }

@@ -2,7 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { db, usersTable, clientsTable, musiciansTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { JWT_SECRET, requireAuth, requireRole } from "../middleware/authMiddleware";
 
 const router = Router();
@@ -29,8 +29,18 @@ router.post("/auth/login", async (req, res) => {
 
   const approvalRaw = user.approvalStatus ?? "";
   const approval = String(approvalRaw).toLowerCase().trim();
+  const roleNorm = String(user.role ?? "").toLowerCase().trim();
 
-  if (approval === "pending") {
+  console.log("[login] usuario encontrado en DB", {
+    email: normalizedEmail,
+    userId: user.id,
+    dbRole: user.role,
+    dbApprovalStatus: user.approvalStatus,
+  });
+
+  // Solo músicos (u otros no-cliente) quedan bloqueados en "pending". Clientes nuevos deben ser "active";
+  // si por datos viejos vienen como pending, no les cortamos el login.
+  if (approval === "pending" && roleNorm !== "client") {
     req.log.warn(
       {
         reason: "PENDING_APPROVAL",
@@ -87,10 +97,16 @@ router.post("/auth/login", async (req, res) => {
     email: user.email,
     name: user.name,
     role,
+    approvalStatus: user.approvalStatus,
     clientId: user.clientId,
     musicianId: user.musicianId,
   };
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "30d" });
+  console.log("[login] OK", {
+    userId: user.id,
+    role,
+    approvalStatus: user.approvalStatus,
+  });
   res.json({ token, user: payload });
 });
 
@@ -133,7 +149,15 @@ router.post("/auth/register", async (req, res) => {
     }).returning();
 
     if (role === "client") {
-      const payload = { id: newUser!.id, email: newUser!.email, name: newUser!.name, role: newUser!.role, clientId, musicianId };
+      const payload = {
+        id: newUser!.id,
+        email: newUser!.email,
+        name: newUser!.name,
+        role: newUser!.role,
+        approvalStatus: newUser!.approvalStatus,
+        clientId,
+        musicianId,
+      };
       const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "30d" });
       res.status(201).json({ token, user: payload, message: "Cuenta creada exitosamente" });
     } else {
@@ -148,7 +172,10 @@ router.post("/auth/register", async (req, res) => {
 // GET /auth/pending-users — admin: list users pending approval
 router.get("/auth/pending-users", requireAuth, requireRole("admin"), async (req, res) => {
   try {
-    const pending = await db.select().from(usersTable).where(eq(usersTable.approvalStatus, "pending"));
+    const pending = await db
+      .select()
+      .from(usersTable)
+      .where(sql`lower(trim(coalesce(${usersTable.approvalStatus}, ''))) = 'pending'`);
     res.json(pending.map(u => ({ id: u.id, email: u.email, name: u.name, role: u.role, musicianId: u.musicianId, createdAt: u.createdAt.toISOString() })));
   } catch (err) {
     req.log.error({ err }, "Error fetching pending users");
@@ -159,14 +186,28 @@ router.get("/auth/pending-users", requireAuth, requireRole("admin"), async (req,
 // PATCH /auth/approve/:id — admin: approve or reject a pending user
 router.patch("/auth/approve/:id", requireAuth, requireRole("admin"), async (req, res) => {
   try {
-    const { action } = req.body as { action: "approve" | "reject" };
-    if (!["approve", "reject"].includes(action)) {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) {
+      req.log.warn({ rawId: req.params.id }, "PATCH /auth/approve invalid id");
+      res.status(400).json({ error: "ID inválido" }); return;
+    }
+    const { action } = req.body as { action?: string };
+    if (!["approve", "reject"].includes(action ?? "")) {
       res.status(400).json({ error: "Acción inválida (approve|reject)" }); return;
     }
+    console.log("[approve/reject]", {
+      targetUserId: id,
+      action,
+      adminUserId: req.user?.id,
+      adminRole: req.user?.role,
+    });
     const newStatus = action === "approve" ? "active" : "rejected";
-    const [user] = await db.update(usersTable).set({ approvalStatus: newStatus }).where(eq(usersTable.id, parseInt(req.params.id))).returning();
-    if (!user) { res.status(404).json({ error: "Usuario no encontrado" }); return; }
-    res.json({ id: user.id, email: user.email, name: user.name, approvalStatus: user.approvalStatus });
+    const [updatedUser] = await db.update(usersTable).set({ approvalStatus: newStatus }).where(eq(usersTable.id, id)).returning();
+    if (!updatedUser) {
+      req.log.warn({ id }, "PATCH /auth/approve user not found");
+      res.status(404).json({ error: "Usuario no encontrado" }); return;
+    }
+    res.json({ id: updatedUser.id, email: updatedUser.email, name: updatedUser.name, approvalStatus: updatedUser.approvalStatus });
   } catch (err) {
     req.log.error({ err }, "Error approving user");
     res.status(500).json({ error: "Internal server error" });
