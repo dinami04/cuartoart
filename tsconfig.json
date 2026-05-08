@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "target": "es5",
+    "module": "commonjs",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "jsx": "react",
+    "extends": "./tsconfig.base.json",
+    "compileOnSave": false,
+    "files": [],
+    "references": [
+      {
+        "path": "./lib/db"
+      },
+      {
+        "path": "./lib/api-client-react"
+      },
+      {
+        "path": "./lib/api-zod"
+      }
+    ]
+  },
+  "extends": "expo/tsconfig.base"
+}

@@ -1,0 +1,10 @@
+node_modules
+.config
+config
+.agents
+attached_assets
+.expo
+.env
+.env.*
+dist
+backup.sql
